@@ -43,7 +43,7 @@ void from_bytes_to_array(T &value, Container &bytes, std::size_t &current_index,
 
   constexpr auto size = (size_t_serialized_type) std::tuple_size<T>::value;
 
-  if (size > end_index - current_index) {
+  if (size > bytes_remaining(current_index, end_index)) {
     // size is greater than the number of bytes remaining
     error_code = std::make_error_code(std::errc::value_too_large);
 
@@ -55,6 +55,10 @@ void from_bytes_to_array(T &value, Container &bytes, std::size_t &current_index,
   for (size_t_serialized_type i = 0; i < size; ++i) {
     decayed_value_type v{};
     from_bytes_router<O>(v, bytes, current_index, end_index, error_code);
+    if (error_code) {
+      // something went wrong
+      return;
+    }
     value[i] = v;
   }
 }

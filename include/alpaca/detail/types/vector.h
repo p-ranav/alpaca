@@ -74,7 +74,12 @@ bool from_bytes_to_vector(std::vector<T> &value, Container &bytes,
   detail::from_bytes<O, size_t_serialized_type>(size, bytes, current_index, end_index,
                                      error_code);
 
-  if (size > end_index - current_index) {
+  if (error_code) {
+    // the size itself could not be read
+    return false;
+  }
+
+  if (size > bytes_remaining(current_index, end_index)) {
     // size is greater than the number of bytes remaining
     error_code = std::make_error_code(std::errc::value_too_large);
 
@@ -84,7 +89,7 @@ bool from_bytes_to_vector(std::vector<T> &value, Container &bytes,
 
   // read `size` bytes and save to value
   value.clear();
-  value.reserve(size * sizeof(T));
+  value.reserve(size); // an element count (size is bounded by the bytes left)
   for (std::size_t i = 0; i < size; ++i) {
     T v{};
     from_bytes_router<O>(v, bytes, current_index, end_index, error_code);

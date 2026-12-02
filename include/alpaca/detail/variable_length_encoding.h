@@ -58,8 +58,13 @@ void encode_varint_6(int_t value, Container &output, std::size_t &byte_index) {
 template <typename int_t, typename Container>
 typename std::enable_if<!std::is_same_v<Container, std::ifstream>, int_t>::type
 decode_varint_firstbyte_6(Container &input, std::size_t &current_index,
+                          std::size_t end_index, bool &complete,
                           bool &negative, bool &multibyte) {
   int octet = 0;
+  if (current_index >= end_index) {
+    complete = false;
+    return 0;
+  }
   int_t current = input[current_index];
   if (CHECK_BIT(current, 7)) {
     // negative number
@@ -78,12 +83,16 @@ decode_varint_firstbyte_6(Container &input, std::size_t &current_index,
 template <typename int_t, typename Container>
 typename std::enable_if<std::is_same_v<Container, std::ifstream>, int_t>::type
 decode_varint_firstbyte_6(Container &input, std::size_t &current_index,
+                          std::size_t end_index, bool &complete,
                           bool &negative, bool &multibyte) {
   int octet = 0;
 
   // read byte from file stream
-  char current_byte;
-  input.read(&current_byte, 1);
+  char current_byte = 0;
+  if (current_index >= end_index || !input.read(&current_byte, 1)) {
+    complete = false;
+    return 0;
+  }
   uint8_t byte = static_cast<uint8_t>(current_byte);
 
   int_t current = byte;
@@ -163,26 +172,37 @@ void encode_varint_7(int_t value, Container &output, std::size_t &byte_index) {
 
 template <typename int_t, typename Container>
 typename std::enable_if<!std::is_same_v<Container, std::ifstream>, int_t>::type
-decode_varint_7(Container &input, std::size_t &current_index) {
+decode_varint_7(Container &input, std::size_t &current_index,
+                std::size_t end_index, bool &complete) {
   int_t ret = 0;
   // each byte only carries 7 payload bits, so more bytes than sizeof(int_t)
   // may be needed to cover the full range of the type (e.g. uint64_t needs
   // up to 10 bytes, not 8)
   constexpr std::size_t max_bytes = (sizeof(int_t) * 8 + 6) / 7;
   for (std::size_t i = 0; i < max_bytes; ++i) {
+    if (current_index + i >= end_index) {
+      // the input ends inside the value
+      current_index = end_index;
+      complete = false;
+      return ret;
+    }
     ret |= (static_cast<int_t>(input[current_index + i] & 127)) << (7 * i);
     // If the next-byte flag is set
     if (!(input[current_index + i] & 128)) {
       current_index += i + 1;
-      break;
+      return ret;
     }
   }
+  // no terminating byte within max_bytes: longer than int_t allows
+  current_index += max_bytes;
+  complete = false;
   return ret;
 }
 
 // ifstream version
 template <typename int_t, typename Container>
-int_t decode_varint_7(std::ifstream &input, std::size_t &current_index) {
+int_t decode_varint_7(std::ifstream &input, std::size_t &current_index,
+                      std::size_t end_index, bool &complete) {
   int_t ret = 0;
   // each byte only carries 7 payload bits, so more bytes than sizeof(int_t)
   // may be needed to cover the full range of the type (e.g. uint64_t needs
@@ -191,17 +211,25 @@ int_t decode_varint_7(std::ifstream &input, std::size_t &current_index) {
   for (std::size_t i = 0; i < max_bytes; ++i) {
 
     // read byte from file stream
-    char current_byte;
-    input.read(&current_byte, 1);
+    char current_byte = 0;
+    if (current_index + i >= end_index || !input.read(&current_byte, 1)) {
+      // the input ends inside the value
+      current_index = end_index;
+      complete = false;
+      return ret;
+    }
     uint8_t byte = static_cast<uint8_t>(current_byte);
 
     ret |= (static_cast<int_t>(byte & 127)) << (7 * i);
     // If the next-byte flag is set
     if (!(byte & 128)) {
       current_index += i + 1;
-      break;
+      return ret;
     }
   }
+  // no terminating byte within max_bytes: longer than int_t allows
+  current_index += max_bytes;
+  complete = false;
   return ret;
 }
 
@@ -216,8 +244,10 @@ encode_varint(int_t value, Container &output, std::size_t &byte_index) {
 template <typename int_t, typename Container>
 typename std::enable_if<std::is_integral_v<int_t> && !std::is_signed_v<int_t>,
                         int_t>::type
-decode_varint(Container &input, std::size_t &current_index) {
-  return decode_varint_7<int_t, Container>(input, current_index);
+decode_varint(Container &input, std::size_t &current_index,
+              std::size_t end_index, bool &complete) {
+  return decode_varint_7<int_t, Container>(input, current_index, end_index,
+                                           complete);
 }
 
 // Signed integer variable-length encoding functions
@@ -235,16 +265,18 @@ encode_varint(int_t value, Container &output, std::size_t &byte_index) {
 template <typename int_t, typename Container>
 typename std::enable_if<std::is_integral_v<int_t> && std::is_signed_v<int_t>,
                         int_t>::type
-decode_varint(Container &input, std::size_t &current_index) {
+decode_varint(Container &input, std::size_t &current_index,
+              std::size_t end_index, bool &complete) {
   // decode first byte
   bool is_negative = false, multibyte = false;
   auto ret = decode_varint_firstbyte_6<int_t, Container>(
-      input, current_index, is_negative, multibyte);
+      input, current_index, end_index, complete, is_negative, multibyte);
 
   // decode rest of the bytes
   // if continuation bit is set
-  if (multibyte) {
-    ret |= decode_varint_7<int_t, Container>(input, current_index);
+  if (complete && multibyte) {
+    ret |= decode_varint_7<int_t, Container>(input, current_index, end_index,
+                                             complete);
   }
 
   if (is_negative) {
