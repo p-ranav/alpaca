@@ -245,7 +245,11 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
     return false;
   }
   char value_bytes[num_bytes_to_read];
-  bytes.read(&value_bytes[0], num_bytes_to_read);
+  if (!bytes.read(&value_bytes[0], num_bytes_to_read)) {
+    // the file is shorter than the size it was declared to have
+    error_code = std::make_error_code(std::errc::message_size);
+    return false;
+  }
   current_index += num_bytes_to_read;
   get_aligned<O>(value, (uint8_t*) &value_bytes[0], 0);
 
@@ -302,11 +306,16 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
     get_aligned<O>(value, &bytes[0], current_index);
     current_index += num_bytes_to_read;
   } else {
-    bool complete = true;
-    value = decode_varint<T>(bytes, current_index, end_index, complete);
-    if (!complete) {
-      // the input ends inside the value, or it is longer than T allows
+    varint_status status = varint_status::ok;
+    value = decode_varint<T>(bytes, current_index, end_index, status);
+    if (status == varint_status::truncated) {
+      // the input ends inside the value
       error_code = std::make_error_code(std::errc::message_size);
+      return false;
+    }
+    if (status == varint_status::out_of_range) {
+      // more bits than T holds
+      error_code = std::make_error_code(std::errc::value_too_large);
       return false;
     }
   }
@@ -365,11 +374,16 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
     get_aligned<O>(value, &bytes[0], current_index);
     current_index += num_bytes_to_read;
   } else {
-    bool complete = true;
-    value = decode_varint<T>(bytes, current_index, end_index, complete);
-    if (!complete) {
-      // the input ends inside the value, or it is longer than T allows
+    varint_status status = varint_status::ok;
+    value = decode_varint<T>(bytes, current_index, end_index, status);
+    if (status == varint_status::truncated) {
+      // the input ends inside the value
       error_code = std::make_error_code(std::errc::message_size);
+      return false;
+    }
+    if (status == varint_status::out_of_range) {
+      // more bits than T holds
+      error_code = std::make_error_code(std::errc::value_too_large);
       return false;
     }
   }
@@ -426,15 +440,24 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
       return false;
     }
     char value_bytes[num_bytes_to_read];
-    bytes.read(&value_bytes[0], num_bytes_to_read);
+    if (!bytes.read(&value_bytes[0], num_bytes_to_read)) {
+      // the file is shorter than the size it was declared to have
+      error_code = std::make_error_code(std::errc::message_size);
+      return false;
+    }
     current_index += num_bytes_to_read;
     get_aligned<O>(value, (uint8_t*) &value_bytes[0], 0);
   } else {
-    bool complete = true;
-    value = decode_varint<T>(bytes, current_index, end_index, complete);
-    if (!complete) {
-      // the input ends inside the value, or it is longer than T allows
+    varint_status status = varint_status::ok;
+    value = decode_varint<T>(bytes, current_index, end_index, status);
+    if (status == varint_status::truncated) {
+      // the input ends inside the value
       error_code = std::make_error_code(std::errc::message_size);
+      return false;
+    }
+    if (status == varint_status::out_of_range) {
+      // more bits than T holds
+      error_code = std::make_error_code(std::errc::value_too_large);
       return false;
     }
   }
