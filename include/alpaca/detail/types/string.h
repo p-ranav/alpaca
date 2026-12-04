@@ -58,7 +58,12 @@ from_bytes(std::basic_string<CharType> &value, Container &bytes,
   detail::from_bytes<O, size_t_serialized_type>(size, bytes, current_index, end_index,
                                      error_code);
 
-  if (size > end_index - current_index) {
+  if (error_code) {
+    // the size itself could not be read
+    return false;
+  }
+
+  if (size > bytes_remaining(current_index, end_index)) {
     // size is greater than the number of bytes remaining
     error_code = std::make_error_code(std::errc::value_too_large);
 
@@ -67,10 +72,14 @@ from_bytes(std::basic_string<CharType> &value, Container &bytes,
   }
 
   // read `size` bytes and save to value
-  value.reserve(size * sizeof(CharType));
+  value.reserve(size);
   for (std::size_t i = 0; i < size; ++i) {
     CharType character{};
     from_bytes<O>(character, bytes, current_index, end_index, error_code);
+    if (error_code) {
+      // something went wrong
+      return false;
+    }
     value += character;
   }
 
@@ -103,7 +112,12 @@ from_bytes(std::basic_string<CharType> &value, Container &bytes,
   detail::from_bytes<O, size_t_serialized_type>(size, bytes, current_index, end_index,
                                      error_code);
 
-  if (size > end_index - current_index) {
+  if (error_code) {
+    // the size itself could not be read
+    return false;
+  }
+
+  if (size > bytes_remaining(current_index, end_index)) {
     // size is greater than the number of bytes remaining
     error_code = std::make_error_code(std::errc::value_too_large);
 
@@ -112,10 +126,14 @@ from_bytes(std::basic_string<CharType> &value, Container &bytes,
   }
 
   // read `size` bytes and save to value
-  value.reserve(size * sizeof(CharType));
+  value.reserve(size);
   for (std::size_t i = 0; i < size; ++i) {
-    CharType character;
+    CharType character{};
     from_bytes<O>(character, bytes, current_index, end_index, error_code);
+    if (error_code) {
+      // something went wrong
+      return false;
+    }
     value += character;
   }
 

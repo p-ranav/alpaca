@@ -1164,13 +1164,13 @@ int main() {
 ```
 ### Aligned Memory Access
 
-The Alpaca library, by default, utilizes unaligned memory access, as this is permitted on the x86_64 architecture. 
-However, certain architectures, such as the Arm Cortex-M3, M4, and M33, require aligned memory access for 32-bit 
-and 64-bit data types.
+Deserialization always copies multi-byte values out of the input with ```memcpy```, so it never performs an
+unaligned (or type-punned) load, whatever the target. Compilers turn these fixed-size copies into a single load
+where the architecture allows unaligned access, so this costs nothing on x86_64, and it is also safe on
+architectures that require aligned access for 32-bit and 64-bit types, such as the Arm Cortex-M3, M4, and M33.
 
-For architectures where aligned memory access is necessary, the Alpaca library includes the 
-```options::force_aligned_access``` option.
-When this option is enabled, the library will not perform unaligned accesses and will use ```memcpy``` instead.
+The ```options::force_aligned_access``` option is still accepted, for compatibility, but no longer changes anything:
+aligned access is always used.
 
 ## Python Interoperability
 

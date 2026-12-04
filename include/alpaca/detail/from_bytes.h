@@ -13,18 +13,31 @@ namespace alpaca {
 
 namespace detail {
 
+// Copy a value out of the byte buffer. Always a memcpy: dereferencing a
+// reinterpret_cast pointer into the buffer is undefined behavior whenever the
+// address is misaligned for T, and reads uint8_t storage through a T glvalue
+// (a strict-aliasing violation) even when it is aligned. Compilers turn a
+// fixed-size memcpy into a single load where the target allows unaligned
+// access, so this costs nothing; force_aligned_access is therefore always on.
 template <options O, typename T>
 void get_aligned(T& value, const uint8_t* bytes, size_t current_index)
 {
-  if (force_aligned_access<O>() &&
-      reinterpret_cast<uintptr_t>(bytes + current_index) % alignof(T) != 0)
-  {
-    // non-aligned access --> byte-byte copy
-    std::memcpy(&value, bytes + current_index, sizeof(T));
+  if constexpr (std::is_same_v<T, bool>) {
+    // only 0 and 1 are valid bool object representations: any other byte
+    // value read as a bool is undefined behavior
+    uint8_t byte = 0;
+    std::memcpy(&byte, bytes + current_index, 1);
+    value = byte != 0;
   } else {
-    // aligned access, directly assign the value
-    value = *(reinterpret_cast<const T *>(bytes + current_index));
+    std::memcpy(&value, bytes + current_index, sizeof(T));
   }
+}
+
+// The number of bytes left between current_index and end_index: 0 (rather
+// than a wrapped-around huge value) once current_index is at or past the end.
+inline std::size_t bytes_remaining(std::size_t current_index,
+                                   std::size_t end_index) {
+  return current_index < end_index ? end_index - current_index : 0;
 }
 
 
@@ -34,7 +47,7 @@ from_bytes_crc32(uint32_t &value, Container &bytes, std::size_t &current_index,
                  std::size_t &end_index, std::error_code &) {
   constexpr auto num_bytes_to_read = 4;
 
-  if (end_index < num_bytes_to_read) {
+  if (bytes_remaining(current_index, end_index) < num_bytes_to_read) {
     return false;
   }
 
@@ -51,7 +64,7 @@ from_bytes_crc32(uint32_t &value, Container &bytes, std::size_t &current_index,
                  std::size_t &end_index, std::error_code &) {
   constexpr auto num_bytes_to_read = 4;
 
-  if (end_index < num_bytes_to_read) {
+  if (bytes_remaining(current_index, end_index) < num_bytes_to_read) {
     return false;
   }
 
@@ -108,8 +121,9 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
   }
 
   constexpr auto num_bytes_to_read = sizeof(T);
-  if (end_index < num_bytes_to_read) {
-    /// TODO: report error
+  if (bytes_remaining(current_index, end_index) < num_bytes_to_read) {
+    // not enough bytes left for the value
+    error_code = std::make_error_code(std::errc::message_size);
     return false;
   }
 
@@ -166,8 +180,9 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
   }
 
   constexpr auto num_bytes_to_read = sizeof(T);
-  if (end_index < num_bytes_to_read) {
-    /// TODO: report error
+  if (bytes_remaining(current_index, end_index) < num_bytes_to_read) {
+    // not enough bytes left for the value
+    error_code = std::make_error_code(std::errc::message_size);
     return false;
   }
 
@@ -224,12 +239,17 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
   }
 
   constexpr auto num_bytes_to_read = sizeof(T);
-  if (end_index < num_bytes_to_read) {
-    /// TODO: report error
+  if (bytes_remaining(current_index, end_index) < num_bytes_to_read) {
+    // not enough bytes left for the value
+    error_code = std::make_error_code(std::errc::message_size);
     return false;
   }
   char value_bytes[num_bytes_to_read];
-  bytes.read(&value_bytes[0], num_bytes_to_read);
+  if (!bytes.read(&value_bytes[0], num_bytes_to_read)) {
+    // the file is shorter than the size it was declared to have
+    error_code = std::make_error_code(std::errc::message_size);
+    return false;
+  }
   current_index += num_bytes_to_read;
   get_aligned<O>(value, (uint8_t*) &value_bytes[0], 0);
 
@@ -278,14 +298,26 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
 
   if constexpr (use_fixed_length_encoding) {
     constexpr auto num_bytes_to_read = sizeof(T);
-    if (end_index < num_bytes_to_read) {
-      /// TODO: report error
+    if (bytes_remaining(current_index, end_index) < num_bytes_to_read) {
+      // not enough bytes left for the value
+      error_code = std::make_error_code(std::errc::message_size);
       return false;
     }
     get_aligned<O>(value, &bytes[0], current_index);
     current_index += num_bytes_to_read;
   } else {
-    value = decode_varint<T>(bytes, current_index);
+    varint_status status = varint_status::ok;
+    value = decode_varint<T>(bytes, current_index, end_index, status);
+    if (status == varint_status::truncated) {
+      // the input ends inside the value
+      error_code = std::make_error_code(std::errc::message_size);
+      return false;
+    }
+    if (status == varint_status::out_of_range) {
+      // more bits than T holds
+      error_code = std::make_error_code(std::errc::value_too_large);
+      return false;
+    }
   }
 
   update_value_based_on_alpaca_endian_rules<O, T>(value);
@@ -334,14 +366,26 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
 
   if constexpr (use_fixed_length_encoding) {
     constexpr auto num_bytes_to_read = sizeof(T);
-    if (end_index < num_bytes_to_read) {
-      /// TODO: report error
+    if (bytes_remaining(current_index, end_index) < num_bytes_to_read) {
+      // not enough bytes left for the value
+      error_code = std::make_error_code(std::errc::message_size);
       return false;
     }
     get_aligned<O>(value, &bytes[0], current_index);
     current_index += num_bytes_to_read;
   } else {
-    value = decode_varint<T>(bytes, current_index);
+    varint_status status = varint_status::ok;
+    value = decode_varint<T>(bytes, current_index, end_index, status);
+    if (status == varint_status::truncated) {
+      // the input ends inside the value
+      error_code = std::make_error_code(std::errc::message_size);
+      return false;
+    }
+    if (status == varint_status::out_of_range) {
+      // more bits than T holds
+      error_code = std::make_error_code(std::errc::value_too_large);
+      return false;
+    }
   }
 
   update_value_based_on_alpaca_endian_rules<O, T>(value);
@@ -390,16 +434,32 @@ from_bytes(T &value, Container &bytes, std::size_t &current_index,
 
   if constexpr (use_fixed_length_encoding) {
     constexpr auto num_bytes_to_read = sizeof(T);
-    if (end_index < num_bytes_to_read) {
-      /// TODO: report error
+    if (bytes_remaining(current_index, end_index) < num_bytes_to_read) {
+      // not enough bytes left for the value
+      error_code = std::make_error_code(std::errc::message_size);
       return false;
     }
     char value_bytes[num_bytes_to_read];
-    bytes.read(&value_bytes[0], num_bytes_to_read);
+    if (!bytes.read(&value_bytes[0], num_bytes_to_read)) {
+      // the file is shorter than the size it was declared to have
+      error_code = std::make_error_code(std::errc::message_size);
+      return false;
+    }
     current_index += num_bytes_to_read;
     get_aligned<O>(value, (uint8_t*) &value_bytes[0], 0);
   } else {
-    value = decode_varint<T>(bytes, current_index);
+    varint_status status = varint_status::ok;
+    value = decode_varint<T>(bytes, current_index, end_index, status);
+    if (status == varint_status::truncated) {
+      // the input ends inside the value
+      error_code = std::make_error_code(std::errc::message_size);
+      return false;
+    }
+    if (status == varint_status::out_of_range) {
+      // more bits than T holds
+      error_code = std::make_error_code(std::errc::value_too_large);
+      return false;
+    }
   }
 
   update_value_based_on_alpaca_endian_rules<O, T>(value);

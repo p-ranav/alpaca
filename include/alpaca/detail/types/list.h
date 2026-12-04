@@ -66,7 +66,12 @@ bool from_bytes_to_list(std::list<T> &value, Container &bytes,
   detail::from_bytes<O, size_t_serialized_type>(size, bytes, current_index, end_index,
                                      error_code);
 
-  if (size > end_index - current_index) {
+  if (error_code) {
+    // the size itself could not be read
+    return false;
+  }
+
+  if (size > bytes_remaining(current_index, end_index)) {
     // size is greater than the number of bytes remaining
     error_code = std::make_error_code(std::errc::value_too_large);
 

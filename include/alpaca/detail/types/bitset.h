@@ -34,7 +34,9 @@ void to_bytes_from_bitset_type(const std::bitset<N> &input, Container &bytes,
     uint8_t byte = 0;
     for (int bit = 0; bit < 8; ++bit) {
       int bit_index = i * 8 + bit;
-      if (bit_index > input.size()) break;
+      // bits 0 .. N - 1 only: input[N] is past the end of the bitset (the
+      // padding bits of the last byte stay 0, as before)
+      if (bit_index >= static_cast<int>(input.size())) break;
       if (input[bit_index]) byte |= (1 << bit);
     }
     to_bytes<O>(bytes, byte_index, byte);
@@ -84,7 +86,7 @@ bool from_bytes_to_bitset(std::bitset<N> &value, Container &bytes,
   // them we pack them, so we need to only deserialize (size/8 + 1) bytes.
   std::size_t num_serialized_bytes = size / 8 + 1;
 
-  if (num_serialized_bytes > end_index - current_index) {
+  if (num_serialized_bytes > bytes_remaining(current_index, end_index)) {
     // size is greater than the number of bytes remaining
     error_code = std::make_error_code(std::errc::value_too_large);
 
@@ -105,7 +107,8 @@ bool from_bytes_to_bitset(std::bitset<N> &value, Container &bytes,
     // loop over the bits
     for (int j=0; j<8; ++j) {
       int bit_index = i * 8 + j;
-      if (bit_index > size) break;
+      // bits 0 .. size - 1 only: value[size] is past the end of the bitset
+      if (bit_index >= static_cast<int>(size)) break;
       bool bit = static_cast<bool>(byte & (1 << j));
       value[bit_index] = bit;
     }

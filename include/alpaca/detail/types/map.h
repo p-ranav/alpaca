@@ -88,7 +88,12 @@ void from_bytes_to_map(T &map, Container &bytes, std::size_t &current_index,
   detail::from_bytes<O, size_t_serialized_type>(size, bytes, current_index, end_index,
                                      error_code);
 
-  if (size > end_index - current_index) {
+  if (error_code) {
+    // the size itself could not be read
+    return;
+  }
+
+  if (size > bytes_remaining(current_index, end_index)) {
     // size is greater than the number of bytes remaining
     error_code = std::make_error_code(std::errc::value_too_large);
 
@@ -101,9 +106,17 @@ void from_bytes_to_map(T &map, Container &bytes, std::size_t &current_index,
   for (std::size_t i = 0; i < size; ++i) {
     typename T::key_type key{};
     from_bytes_router<O>(key, bytes, current_index, end_index, error_code);
+    if (error_code) {
+      // something went wrong
+      return;
+    }
 
     typename T::mapped_type value{};
     from_bytes_router<O>(value, bytes, current_index, end_index, error_code);
+    if (error_code) {
+      // something went wrong
+      return;
+    }
 
     map.insert(std::make_pair(key, value));
   }
