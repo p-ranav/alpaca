@@ -166,6 +166,36 @@ constexpr auto OPTIONS = options::fixed_length_encoding |
 auto bytes_written = serialize<OPTIONS>(object, bytes);
 ```
 
+#### Counting bytes before writing
+
+With variable-length encoding, even two values of the same type can take different amounts of space. To check a buffer's capacity without growing a vector, run the serializer first with a counter. The serializer finds the counter's `append` by argument-dependent lookup. Each call advances the byte index without storing the byte.
+
+```cpp
+#include <alpaca/alpaca.h>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+struct byte_counter {
+  friend void append(std::uint8_t, byte_counter &, std::size_t &index) {
+    ++index;
+  }
+};
+
+int main() {
+  const std::uint32_t value = 128;
+  byte_counter counter;
+  const auto required = alpaca::serialize(value, counter); // 2 bytes
+
+  std::array<std::uint8_t, 2> buffer;
+  if (required > buffer.size())
+    return 1;
+  return alpaca::serialize(value, buffer) == required ? 0 : 1;
+}
+```
+
+This takes two passes. Keep the input and encoding options the same for both. A counter cannot be used with `options::with_checksum`, which reads back the serialized bytes.
+
 ### Deserialization
 
 The `alpaca::deserialize(...)` function, likewise, accepts a container like `std::vector<uint8_t>` or `std::array<uint8_t, N>` and an `std::error_code` that will be set in case of error conditions. Deserialization will attempt to unpack the container of bytes into an aggregate class type, returning the class object.
