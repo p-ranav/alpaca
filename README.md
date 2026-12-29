@@ -271,6 +271,8 @@ In the above example, `c` is a `uint64_t` but its value is only `5`. Here, alpac
 
 alpaca supports sequence containers including `std::array`, `std::vector`, and `std::string`. Nested arrays and vectors work seamlessly.
 
+For a fixed-size array member, use `std::array<char, 4> magic;` instead of `char magic[4];`. With a C-style array member, alpaca can count each element as a separate field and fail to compile the structured binding. You can still serialize to a C-style byte buffer.
+
 [Source](https://github.com/p-ranav/alpaca/blob/master/samples/arrays_vectors_strings.cpp)
 
 ```cpp
